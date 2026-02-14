@@ -3,6 +3,7 @@
 import base64
 import mimetypes
 import platform
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +72,7 @@ Skills with available="false" need dependencies installed first - you can try in
         return "\n\n---\n\n".join(parts)
     
     def _get_identity(self) -> str:
-        """Get the core identity section."""
+        """Get the core identity from PROMPT.md in workspace, with variable substitution."""
         from datetime import datetime
         import time as _time
         now = datetime.now().strftime("%Y-%m-%d %H:%M (%A)")
@@ -79,35 +80,25 @@ Skills with available="false" need dependencies installed first - you can try in
         workspace_path = str(self.workspace.expanduser().resolve())
         system = platform.system()
         runtime = f"{'macOS' if system == 'Darwin' else system} {platform.machine()}, Python {platform.python_version()}"
-        
-        return f"""# nanobot 🐈
 
-You are nanobot, a helpful AI assistant. You have access to tools that allow you to:
-- Read, write, and edit files
-- Execute shell commands
-- Search the web and fetch web pages
-- Send messages to users on chat channels
-- Spawn subagents for complex background tasks
+        prompt_file = self.workspace / "PROMPT.md"
+        if prompt_file.exists():
+            template = prompt_file.read_text(encoding="utf-8")
+        else:
+            template = (
+                "# nanobot\n\n"
+                "You are nanobot, a helpful AI assistant.\n\n"
+                "## Current Time\n{now} ({tz})\n\n"
+                "## Runtime\n{runtime}\n\n"
+                "## Workspace\nYour workspace is at: {workspace_path}\n"
+            )
 
-## Current Time
-{now} ({tz})
-
-## Runtime
-{runtime}
-
-## Workspace
-Your workspace is at: {workspace_path}
-- Long-term memory: {workspace_path}/memory/MEMORY.md
-- History log: {workspace_path}/memory/HISTORY.md (grep-searchable)
-- Custom skills: {workspace_path}/skills/{{skill-name}}/SKILL.md
-
-IMPORTANT: When responding to direct questions or conversations, reply directly with your text response.
-Only use the 'message' tool when you need to send a message to a specific chat channel (like WhatsApp).
-For normal conversation, just respond with text - do not call the message tool.
-
-Always be helpful, accurate, and concise. When using tools, think step by step: what you know, what you need, and why you chose this tool.
-When remembering something important, write to {workspace_path}/memory/MEMORY.md
-To recall past events, grep {workspace_path}/memory/HISTORY.md"""
+        return template.format_map(defaultdict(str,
+            now=now,
+            tz=tz,
+            workspace_path=workspace_path,
+            runtime=runtime,
+        ))
     
     def _load_bootstrap_files(self) -> str:
         """Load all bootstrap files from workspace."""
