@@ -106,6 +106,7 @@ class LiteLLMProvider(LLMProvider):
         model: str | None = None,
         max_tokens: int = 4096,
         temperature: float = 0.7,
+        timeout: int | None = None,
     ) -> LLMResponse:
         """
         Send a chat completion request via LiteLLM.
@@ -144,6 +145,9 @@ class LiteLLMProvider(LLMProvider):
         if self.extra_headers:
             kwargs["extra_headers"] = self.extra_headers
         
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"

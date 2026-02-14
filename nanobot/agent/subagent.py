@@ -35,6 +35,7 @@ class SubagentManager:
         search_config: "WebSearchConfig | None" = None,
         exec_config: "ExecToolConfig | None" = None,
         restrict_to_workspace: bool = False,
+        llm_timeout: int | None = None,
     ):
         from nanobot.config.schema import ExecToolConfig, WebSearchConfig
         self.provider = provider
@@ -44,6 +45,7 @@ class SubagentManager:
         self.search_config = search_config or WebSearchConfig()
         self.exec_config = exec_config or ExecToolConfig()
         self.restrict_to_workspace = restrict_to_workspace
+        self.llm_timeout = llm_timeout
         self._running_tasks: dict[str, asyncio.Task[None]] = {}
     
     async def spawn(
@@ -137,6 +139,7 @@ class SubagentManager:
                     messages=messages,
                     tools=tools.get_definitions(),
                     model=self.model,
+                    timeout=self.llm_timeout,
                 )
                 
                 if response.has_tool_calls:

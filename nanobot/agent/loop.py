@@ -63,6 +63,7 @@ class AgentLoop:
         cron_service: "CronService | None" = None,
         restrict_to_workspace: bool = False,
         session_manager: SessionManager | None = None,
+        llm_timeout: int | None = None,
     ):
         from nanobot.config.schema import ExecToolConfig, WebSearchConfig
         from nanobot.cron.service import CronService
@@ -72,6 +73,7 @@ class AgentLoop:
         self.model = model or provider.get_default_model()
         self.max_iterations = max_iterations
         self.memory_window = memory_window
+        self.llm_timeout = llm_timeout
         self.search_config = search_config or WebSearchConfig()
         self.exec_config = exec_config or ExecToolConfig()
         self.cron_service = cron_service
@@ -88,6 +90,7 @@ class AgentLoop:
             search_config=self.search_config,
             exec_config=self.exec_config,
             restrict_to_workspace=restrict_to_workspace,
+            llm_timeout=llm_timeout,
         )
         
         self._running = False
@@ -239,7 +242,8 @@ class AgentLoop:
             response = await self.provider.chat(
                 messages=messages,
                 tools=self.tools.get_definitions(),
-                model=self.model
+                model=self.model,
+                timeout=self.llm_timeout,
             )
             
             # Handle tool calls
@@ -359,7 +363,8 @@ class AgentLoop:
             response = await self.provider.chat(
                 messages=messages,
                 tools=self.tools.get_definitions(),
-                model=self.model
+                model=self.model,
+                timeout=self.llm_timeout,
             )
             
             if response.has_tool_calls:
