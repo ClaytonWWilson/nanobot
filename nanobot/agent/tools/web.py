@@ -1,9 +1,12 @@
 """Web tools: web_search and web_fetch."""
 
+import asyncio
 import html
 import json
 import os
 import re
+import time
+from collections import deque
 from typing import Any
 from urllib.parse import urlparse
 
@@ -43,9 +46,93 @@ def _validate_url(url: str) -> tuple[bool, str]:
         return False, str(e)
 
 
+class _RateLimiter:
+    """Async sliding-window rate limiter. rpm=0 means unlimited."""
+
+    def __init__(self, rpm: int = 0):
+        self._rpm = rpm
+        self._timestamps: deque[float] = deque()
+
+    async def acquire(self) -> None:
+        if self._rpm <= 0:
+            return
+        now = time.monotonic()
+        window = 60.0
+        # Evict timestamps older than the window
+        while self._timestamps and self._timestamps[0] <= now - window:
+            self._timestamps.popleft()
+        if len(self._timestamps) >= self._rpm:
+            sleep_until = self._timestamps[0] + window
+            await asyncio.sleep(max(0, sleep_until - now))
+            # Re-evict after sleeping
+            now = time.monotonic()
+            while self._timestamps and self._timestamps[0] <= now - window:
+                self._timestamps.popleft()
+        self._timestamps.append(time.monotonic())
+
+
+class _BraveProvider:
+    """Brave Search API provider."""
+
+    def __init__(self, api_key: str):
+        self.api_key = api_key
+
+    async def search(self, query: str, count: int) -> list[dict[str, str]]:
+        if not self.api_key:
+            raise RuntimeError("BRAVE_API_KEY not configured")
+        async with httpx.AsyncClient() as client:
+            r = await client.get(
+                "https://api.search.brave.com/res/v1/web/search",
+                params={"q": query, "count": count},
+                headers={"Accept": "application/json", "X-Subscription-Token": self.api_key},
+                timeout=10.0,
+            )
+            r.raise_for_status()
+        results = r.json().get("web", {}).get("results", [])
+        return [
+            {
+                "title": item.get("title", ""),
+                "url": item.get("url", ""),
+                "description": item.get("description", ""),
+            }
+            for item in results[:count]
+        ]
+
+
+class _SearXNGProvider:
+    """SearXNG search provider."""
+
+    def __init__(self, base_url: str, headers: dict[str, str] | None = None):
+        self.base_url = base_url.rstrip("/")
+        self._extra_headers = headers or {}
+
+    async def search(self, query: str, count: int) -> list[dict[str, str]]:
+        if not self.base_url:
+            raise RuntimeError("searxng_base_url not configured")
+        headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
+        headers.update(self._extra_headers)
+        async with httpx.AsyncClient() as client:
+            r = await client.get(
+                f"{self.base_url}/search",
+                params={"q": query, "format": "json", "pageno": 1},
+                headers=headers,
+                timeout=10.0,
+            )
+            r.raise_for_status()
+        results = r.json().get("results", [])
+        return [
+            {
+                "title": item.get("title", ""),
+                "url": item.get("url", ""),
+                "description": item.get("content", ""),
+            }
+            for item in results[:count]
+        ]
+
+
 class WebSearchTool(Tool):
-    """Search the web using Brave Search API."""
-    
+    """Search the web using a configurable search provider."""
+
     name = "web_search"
     description = "Search the web. Returns titles, URLs, and snippets."
     parameters = {
@@ -56,33 +143,37 @@ class WebSearchTool(Tool):
         },
         "required": ["query"]
     }
-    
-    def __init__(self, api_key: str | None = None, max_results: int = 5):
-        self.api_key = api_key or os.environ.get("BRAVE_API_KEY", "")
+
+    def __init__(
+        self,
+        provider: str = "brave",
+        api_key: str | None = None,
+        searxng_base_url: str = "",
+        searxng_headers: dict[str, str] | None = None,
+        max_results: int = 5,
+        rate_limit: int = 0,
+    ):
         self.max_results = max_results
-    
+        self._limiter = _RateLimiter(rpm=rate_limit)
+        if provider == "searxng":
+            self._provider: _BraveProvider | _SearXNGProvider = _SearXNGProvider(
+                searxng_base_url, headers=searxng_headers,
+            )
+        else:
+            key = api_key or os.environ.get("BRAVE_API_KEY", "")
+            self._provider = _BraveProvider(key)
+
     async def execute(self, query: str, count: int | None = None, **kwargs: Any) -> str:
-        if not self.api_key:
-            return "Error: BRAVE_API_KEY not configured"
-        
         try:
             n = min(max(count or self.max_results, 1), 10)
-            async with httpx.AsyncClient() as client:
-                r = await client.get(
-                    "https://api.search.brave.com/res/v1/web/search",
-                    params={"q": query, "count": n},
-                    headers={"Accept": "application/json", "X-Subscription-Token": self.api_key},
-                    timeout=10.0
-                )
-                r.raise_for_status()
-            
-            results = r.json().get("web", {}).get("results", [])
+            await self._limiter.acquire()
+            results = await self._provider.search(query, n)
             if not results:
                 return f"No results for: {query}"
-            
+
             lines = [f"Results for: {query}\n"]
-            for i, item in enumerate(results[:n], 1):
-                lines.append(f"{i}. {item.get('title', '')}\n   {item.get('url', '')}")
+            for i, item in enumerate(results, 1):
+                lines.append(f"{i}. {item['title']}\n   {item['url']}")
                 if desc := item.get("description"):
                     lines.append(f"   {desc}")
             return "\n".join(lines)

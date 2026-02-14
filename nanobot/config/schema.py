@@ -201,8 +201,12 @@ class GatewayConfig(BaseModel):
 
 class WebSearchConfig(BaseModel):
     """Web search tool configuration."""
-    api_key: str = ""  # Brave Search API key
+    provider: str = "brave"          # "brave" or "searxng"
+    api_key: str = ""                # Brave Search API key
+    searxng_base_url: str = ""       # e.g. "http://localhost:8888"
+    searxng_headers: dict[str, str] = Field(default_factory=dict)  # extra headers for SearXNG
     max_results: int = 5
+    rate_limit: int = 0              # requests per minute, 0 = unlimited
 
 
 class WebToolsConfig(BaseModel):
