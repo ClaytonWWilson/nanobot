@@ -164,6 +164,7 @@ class AgentDefaults(BaseModel):
     max_tool_iterations: int = 20
     memory_window: int = 50
     llm_timeout: int = 600
+    heartbeat_interval: int = 1800  # seconds (default 30 minutes)
 
 
 class AgentsConfig(BaseModel):
